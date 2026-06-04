@@ -6,4 +6,4 @@ matplotlib
 joblib
 openpyxl
 sentence-transformers
-ollama
+deep-translator

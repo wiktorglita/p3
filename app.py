@@ -3,7 +3,7 @@ import pandas as pd
 import torch
 import io
 import matplotlib.pyplot as plt
-import ollama
+from deep_translator import GoogleTranslator
 from model import BGERidgePredictor
 
 try:
@@ -19,18 +19,12 @@ def load_model():
     predictor.load_resources()
     return predictor
 
-def translate_to_english_with_ollama(text):
-    """Funkcja tłumacząca tekst na angielski przy użyciu lokalnego modelu Ollama."""
+def translate_to_english(text):
+    """Funkcja tłumacząca tekst na angielski przy użyciu darmowego API (Google Translate)."""
     try:
-        response = ollama.chat(model='llama3', messages=[
-            {
-                'role': 'user', 
-                'content': f'Translate the following Polish text to English. Return ONLY the English translation, no other text, no explanations, no quotes: "{text}"'
-            }
-        ])
-        return response['message']['content'].strip()
+        return GoogleTranslator(source='pl', target='en').translate(text)
     except Exception as e:
-        return f"Translation error (is Ollama running?): {e}"
+        return f"Translation error: {e}"
 
 def generate_html_report(df_display):
     df_clean = df_display.copy()
@@ -58,7 +52,6 @@ def generate_html_report(df_display):
         sentiment = row['SENTYMENTY']
         color = '#4CAF50' if '✅' in sentiment else ('#FFC107' if '⚠️' in sentiment else '#F44336')
         
-        # Ekstrakcja samej nazwy i podmiana na angielską
         raw_sent = sentiment.replace('✅ ', '').replace('⚠️ ', '').replace('❌ ', '')
         emoji = sentiment.split()[0] if len(sentiment.split()) > 0 else ""
         en_sent = f"{emoji} {sentiment_en_map.get(raw_sent, raw_sent)}"
@@ -69,7 +62,7 @@ def generate_html_report(df_display):
         <tr>
             <td>{row['Wynik']:.2f}</td>
             <td><span style="background-color: {color}; color: white; padding: 5px 10px; border-radius: 5px; font-weight: bold;">{en_sent}</span></td>
-            <td>{row['Opinia (PL)']}</td>
+            <td>{row.get('Opinia (PL)', row.get('Opinia', ''))}</td>
             {translation_cell}
         </tr>
         """
@@ -166,7 +159,6 @@ def generate_html_report(df_display):
     </body>
     </html>
     """
-    
     return html
 
 def main():
@@ -191,10 +183,10 @@ def main():
                         st.markdown(f"# {score:.2f} - ✅ Pozytywna recenzja")
 
     with tab2:
-        st.info("Wgraj plik tekstowy. Model oceni sentyment, a Ollama (opcjonalnie) przetłumaczy tekst na angielski.")
+        st.info("Wgraj plik tekstowy. Model oceni sentyment, a translator (opcjonalnie) przetłumaczy tekst na angielski.")
         
         # Opcja włączenia tłumaczenia
-        use_ollama = st.checkbox("🌐 Przetłumacz opinie na angielski (wymaga działającej w tle aplikacji Ollama z modelem 'llama3')")
+        use_translation = st.checkbox("🌐 Przetłumacz opinie na angielski")
         
         uploaded_file = st.file_uploader("Wybierz plik .txt", type=['txt'], key="uploader")
 
@@ -231,10 +223,10 @@ def main():
                             "SENTYMENTY": status  
                         }
                         
-                        # Wywołanie Ollamy jeśli checkbox jest zaznaczony
-                        if use_ollama:
-                            status_text.text(f"Tłumaczenie opinii {idx + 1 + (i*batch_size)}/{len(lines)} przez Ollamę...")
-                            row_data["Opinia (EN)"] = translate_to_english_with_ollama(text)
+                        # Wywołanie tłumacza jeśli checkbox jest zaznaczony
+                        if use_translation:
+                            status_text.text(f"Tłumaczenie opinii {idx + 1 + (i*batch_size)}/{len(lines)}...")
+                            row_data["Opinia (EN)"] = translate_to_english(text)
                             
                         results.append(row_data)
                         
@@ -283,7 +275,6 @@ def main():
                     autotext.set_color('white')
                     autotext.set_fontsize(14)
                 
-                # Angielski tytuł
                 ax.set_title('Sentiment Distribution', fontsize=16, weight='bold', pad=20)
                 st.pyplot(fig)
             
@@ -292,23 +283,18 @@ def main():
                 min_score = df['Wynik'].min()
                 max_score = df['Wynik'].max()
                 
-                # Przetłumaczone metryki
                 st.metric("Average rating", f"{avg_score:.2f}/10")
                 st.metric("Lowest rating", f"{min_score:.2f}/10")
                 st.metric("Highest rating", f"{max_score:.2f}/10")
                 st.write(f"**Total reviews:** {len(df)}")
                 
                 st.write("**Detailed breakdown:**")
-                
-                
                 eng_names = {'POZYTYWNA': 'POSITIVE', 'MIESZANA': 'MIXED', 'NEGATYWNA': 'NEGATIVE'}
                 
                 for sentiment in ['POZYTYWNA', 'MIESZANA', 'NEGATYWNA']:
                     count = (df['SENTYMENTY'] == sentiment).sum()
                     percentage = (count / len(df)) * 100
                     emoji = '✅' if sentiment == 'POZYTYWNA' else ('⚠️' if sentiment == 'MIESZANA' else '❌')
-                    
-                    
                     st.write(f"{emoji} **{eng_names[sentiment]}:** {count} ({percentage:.1f}%)")
             
             st.divider()
@@ -329,11 +315,10 @@ def main():
                 )
             
             with col2:
-                # Rozróżnienie zrzutu TXT w zależności od tego, czy jest tłumaczenie
                 if 'Opinia (EN)' in df_display.columns:
                     txt_out = "\n".join([f"{r['Wynik']} | {r['SENTYMENTY']} | {r['Opinia (PL)']} | {r['Opinia (EN)']}" for _, r in df_display.iterrows()])
                 else:
-                    txt_out = "\n".join([f"{r['Wynik']} | {r['SENTYMENTY']} | {r['Opinia (PL)']}" for _, r in df_display.iterrows()])
+                    txt_out = "\n".join([f"{r['Wynik']} | {r['SENTYMENTY']} | {r.get('Opinia (PL)', r.get('Opinia', ''))}" for _, r in df_display.iterrows()])
                 
                 st.download_button(
                     label="📥 TXT .txt", 
